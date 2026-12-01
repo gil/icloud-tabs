@@ -1,10 +1,13 @@
 // Lists Safari iCloud Tabs from a private, read-only copy of CloudTabs.db.
 // Safety: the real database is never opened, only copied. Nothing touches Safari's tabs or windows.
+// The only action on Safari is launching it hidden for --refresh and quitting that same hidden instance afterwards.
+import AppKit
 import Foundation
 import SQLite3
 
 let safariDataDirectory = FileManager.default.homeDirectoryForCurrentUser
     .appending(path: "Library/Containers/com.apple.Safari/Data/Library/Safari")
+let safariBundleIdentifier = "com.apple.Safari"
 let databaseFileName = "CloudTabs.db"
 let databaseFileSuffixes = ["", "-wal", "-shm"]
 let refreshTimeoutSeconds = 30
@@ -23,6 +26,7 @@ enum OutputFormat: String {
 
 struct Options {
     var refresh = false
+    var keepSafari = false
     var format = OutputFormat.tsv
 }
 
@@ -32,9 +36,10 @@ func printError(_ message: String) {
 
 func usage() -> String {
     """
-    Usage: icloud-tabs [--refresh] [--format tsv|urls]
-      --refresh   launch Safari hidden in the background so it pulls fresh tabs, then read
-      --format    tsv (device, title, url) is the default; urls prints only URLs
+    Usage: icloud-tabs [--refresh [--keep-safari]] [--format tsv|urls]
+      --refresh      if Safari is not running, launch it hidden so it pulls fresh tabs, read, then quit it
+      --keep-safari  with --refresh, leave the Safari it launched running
+      --format       tsv (device, title, url) is the default; urls prints only URLs
     """
 }
 
@@ -45,6 +50,8 @@ func parseOptions(_ arguments: [String]) -> Options? {
         switch argument {
         case "--refresh":
             options.refresh = true
+        case "--keep-safari":
+            options.keepSafari = true
         case "--format":
             guard let value = remaining.popFirst(), let format = OutputFormat(rawValue: value) else { return nil }
             options.format = format
@@ -109,8 +116,21 @@ func run(_ executable: String, _ arguments: [String]) -> (status: Int32, output:
     return (process.terminationStatus, String(decoding: output, as: UTF8.self))
 }
 
-func isSafariRunning() -> Bool {
-    run("/usr/bin/pgrep", ["-xq", "Safari"]).status == 0
+func runningSafari() -> NSRunningApplication? {
+    NSRunningApplication.runningApplications(withBundleIdentifier: safariBundleIdentifier).first
+}
+
+// Quits only the instance this tool launched, and only while it is still hidden in the background.
+// If the user brought it forward in the meantime, it is theirs now and stays open.
+func quitSafariIfStillOurs(launchedPid: pid_t) {
+    // A fresh instance, because a command-line tool has no run loop to keep NSRunningApplication's properties current.
+    guard let safari = NSRunningApplication(processIdentifier: launchedPid),
+          safari.bundleIdentifier == safariBundleIdentifier else { return }
+    guard safari.isHidden && !safari.isActive else {
+        printError("Leaving Safari open because it is in use.")
+        return
+    }
+    safari.terminate()
 }
 
 func countOccurrences(of needle: String, in haystack: String) -> Int {
@@ -118,14 +138,7 @@ func countOccurrences(of needle: String, in haystack: String) -> Int {
 }
 
 // A fetch that finds nothing new writes nothing to the database, so Safari's log is the only reliable "done" signal.
-func launchSafariAndWaitForSync() -> Bool {
-    let formatter = DateFormatter()
-    formatter.dateFormat = "yyyy-MM-dd HH:mm:ss"
-    let startedAt = formatter.string(from: Date())
-
-    // -g: don't bring to front, -j: launch hidden. Neither closes or changes tabs.
-    run("/usr/bin/open", ["-g", "-j", "-a", "Safari"])
-
+func waitForSafariSync(since startedAt: String) -> Bool {
     var previousState = ""
     var stablePolls = 0
     for _ in 0..<refreshTimeoutSeconds {
@@ -142,6 +155,12 @@ func launchSafariAndWaitForSync() -> Bool {
         if stablePolls >= settlePolls { return true }
     }
     return false
+}
+
+func launchHiddenSafari() -> pid_t? {
+    // -g: don't bring to front, -j: launch hidden. Neither closes or changes tabs.
+    run("/usr/bin/open", ["-g", "-j", "-a", "Safari"])
+    return runningSafari()?.processIdentifier
 }
 
 struct CloudTab {
@@ -201,11 +220,21 @@ func main() -> Int32 {
         return 1
     }
 
+    var launchedSafariPid: pid_t?
+    defer {
+        if let launchedSafariPid, !options.keepSafari { quitSafariIfStillOurs(launchedPid: launchedSafariPid) }
+    }
     if options.refresh {
-        if isSafariRunning() {
+        if runningSafari() != nil {
             printError("Safari is already running and syncs on its own. Skipping refresh.")
-        } else if !launchSafariAndWaitForSync() {
-            printError("Note: Safari did not finish an iCloud fetch within \(refreshTimeoutSeconds)s. Showing the last synced tabs.")
+        } else {
+            let formatter = DateFormatter()
+            formatter.dateFormat = "yyyy-MM-dd HH:mm:ss"
+            let startedAt = formatter.string(from: Date())
+            launchedSafariPid = launchHiddenSafari()
+            if !waitForSafariSync(since: startedAt) {
+                printError("Note: Safari did not finish an iCloud fetch within \(refreshTimeoutSeconds)s. Showing the last synced tabs.")
+            }
         }
     }
 

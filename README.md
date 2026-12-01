@@ -14,19 +14,21 @@ This tool never closes, opens, or changes tabs.
 
 - It never opens Safari's real database. It copies `CloudTabs.db` and its `-wal`/`-shm` files to a temp folder, reads the copy read-only, then deletes the copy.
 - It does not use AppleScript or accessibility to control Safari.
-- The only thing it does to Safari is launch it hidden when you pass `--refresh` and Safari is not running.
+- The only things it does to Safari: with `--refresh`, when Safari is not running, it launches Safari hidden, then quits it after reading. Quitting works like Cmd+Q, so Safari saves its state as usual.
+- It only quits the Safari it launched (same process ID), and only while that Safari is still hidden and in the background. If you open Safari during the refresh, it stays open.
 
 Closing a tab on another device works by writing a row to the `cloud_tab_close_requests` table. This tool never writes to any database.
 
 ## Usage
 
 ```
-icloud-tabs [--refresh] [--format tsv|urls]
+icloud-tabs [--refresh [--keep-safari]] [--format tsv|urls]
 ```
 
 | Option | What it does |
 | --- | --- |
-| `--refresh` | If Safari is not running, launches it hidden in the background (`open -g -j -a Safari`), waits for it to pull fresh tabs from iCloud, then reads. If Safari is already running, it skips this, because a running Safari already syncs on its own. |
+| `--refresh` | If Safari is not running, launches it hidden in the background (`open -g -j -a Safari`), waits for it to pull fresh tabs from iCloud, reads, then quits Safari. If Safari is already running, it skips this, because a running Safari already syncs on its own. |
+| `--keep-safari` | With `--refresh`, leaves the Safari it launched running. |
 | `--format tsv` | Default. One tab per line: device, title, URL, separated by tabs. |
 | `--format urls` | URLs only, one per line. |
 
@@ -38,6 +40,16 @@ When nothing changed in iCloud, Safari's fetch writes nothing to the database, s
 
 - macOS with Safari and iCloud Tabs turned on.
 - Xcode or the Command Line Tools, for `swiftc`.
+
+### Tested on
+
+| | Version |
+| --- | --- |
+| macOS | 27.0 (build 26A428), Apple Silicon |
+| Safari | 27.0 (22625.1.29.11.27) |
+| Swift | 6.4.2 |
+
+The tool depends on things Apple doesn't document: the layout of `CloudTabs.db`, Safari's log messages, and a private macOS function. Any of these can change in another macOS or Safari version.
 
 ## Build
 
@@ -75,4 +87,5 @@ To avoid that, the tool re-launches itself once at startup using `responsibility
 | --- | --- |
 | `No access to .../Safari.` | Give Full Disk Access to `bin/icloud-tabs`. If you just rebuilt it, remove the old entry and add it again. |
 | `Safari did not finish an iCloud fetch within 30s.` | Check that you're online and iCloud Tabs is on (System Settings > Apple Account > iCloud > Safari). The output shows the last synced tabs. |
+| `Leaving Safari open because it is in use.` | Not an error. You brought Safari forward during the refresh, so the tool left it alone. |
 | `Safari is already running ... Skipping refresh.` | Not an error. To force a fresh pull, quit Safari (Cmd+Q) and run with `--refresh` again. |
