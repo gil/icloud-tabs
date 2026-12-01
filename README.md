@@ -22,7 +22,7 @@ Closing a tab on another device works by writing a row to the `cloud_tab_close_r
 ## Usage
 
 ```
-icloud-tabs [--refresh [--keep-safari]] [--format tsv|urls]
+icloud-tabs [--refresh [--keep-safari]] [--format tsv|urls|json] [--json]
 ```
 
 | Option | What it does |
@@ -31,6 +31,7 @@ icloud-tabs [--refresh [--keep-safari]] [--format tsv|urls]
 | `--keep-safari` | With `--refresh`, leaves the Safari it launched running. |
 | `--format tsv` | Default. One tab per line: device, title, URL, separated by tabs. |
 | `--format urls` | URLs only, one per line. |
+| `--format json`, `--json` | A JSON array with one object per tab: `{"device": ..., "title": ..., "url": ...}`. |
 
 ### How `--refresh` knows the sync finished
 

@@ -21,7 +21,7 @@ let fullDiskAccessSettingsURL = "x-apple.systempreferences:com.apple.preference.
 func responsibility_spawnattrs_setdisclaim(_ attributes: UnsafeMutablePointer<posix_spawnattr_t?>, _ disclaim: Int32) -> Int32
 
 enum OutputFormat: String {
-    case tsv, urls
+    case tsv, urls, json
 }
 
 struct Options {
@@ -36,10 +36,11 @@ func printError(_ message: String) {
 
 func usage() -> String {
     """
-    Usage: icloud-tabs [--refresh [--keep-safari]] [--format tsv|urls]
+    Usage: icloud-tabs [--refresh [--keep-safari]] [--format tsv|urls|json] [--json]
       --refresh      if Safari is not running, launch it hidden so it pulls fresh tabs, read, then quit it
       --keep-safari  with --refresh, leave the Safari it launched running
-      --format       tsv (device, title, url) is the default; urls prints only URLs
+      --format       tsv (device, title, url) is the default; urls prints only URLs; json prints an array of tabs
+      --json         same as --format json
     """
 }
 
@@ -48,6 +49,8 @@ func parseOptions(_ arguments: [String]) -> Options? {
     var remaining = arguments[...]
     while let argument = remaining.popFirst() {
         switch argument {
+        case "--json":
+            options.format = .json
         case "--refresh":
             options.refresh = true
         case "--keep-safari":
@@ -163,7 +166,7 @@ func launchHiddenSafari() -> pid_t? {
     return runningSafari()?.processIdentifier
 }
 
-struct CloudTab {
+struct CloudTab: Encodable {
     let device: String
     let title: String
     let url: String
@@ -256,11 +259,19 @@ func main() -> Int32 {
         return 1
     }
 
-    for tab in tabs {
-        switch options.format {
-        case .tsv: print("\(singleLine(tab.device))\t\(singleLine(tab.title))\t\(tab.url)")
-        case .urls: print(tab.url)
+    switch options.format {
+    case .tsv:
+        tabs.forEach { print("\(singleLine($0.device))\t\(singleLine($0.title))\t\($0.url)") }
+    case .urls:
+        tabs.forEach { print($0.url) }
+    case .json:
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.prettyPrinted, .sortedKeys, .withoutEscapingSlashes]
+        guard let json = try? encoder.encode(tabs) else {
+            printError("Could not encode tabs as JSON.")
+            return 1
         }
+        print(String(decoding: json, as: UTF8.self))
     }
     return 0
 }
